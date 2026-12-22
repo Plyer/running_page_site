@@ -1,0 +1,97 @@
+name: Deploy site
+
+# Public site repo: contains a snapshot of the private data repo's tree
+# (code + masked activities.json only). When PRIVATE_REPO_PAT is configured,
+# each run first refreshes the snapshot from the private repo, then builds.
+on:
+  push:
+    branches: [master]
+  repository_dispatch:
+    types: [data-updated]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: write # snapshot refresh commit
+  pages: write
+  id-token: write
+
+env:
+  PRIVATE_PAT: ${{ secrets.PRIVATE_REPO_PAT }}
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout snapshot
+        uses: actions/checkout@v4
+
+      - name: Checkout private data repo
+        if: env.PRIVATE_PAT != ''
+        uses: actions/checkout@v4
+        with:
+          repository: Plyer/running_page
+          ref: master
+          token: ${{ secrets.PRIVATE_REPO_PAT }}
+          path: private-src
+          persist-credentials: false
+
+      - name: Refresh snapshot from private repo
+        if: env.PRIVATE_PAT != ''
+        run: |
+          rsync -a --delete \
+            --exclude '.git/' --exclude '.github/' --exclude 'run_page/' \
+            --exclude 'hae_exports/' --exclude 'node_modules/' \
+            --exclude 'PNG_OUT/share_image_*.png' \
+            private-src/ ./
+          rm -rf private-src
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "sync: refresh from private repo"
+          git push
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Enable corepack
+        run: npm install -g corepack@latest && corepack enable pnpm
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Build
+        env:
+          REPO_NAME: running_page_site
+          VITE_MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
+        run: PATH_PREFIX=/$REPO_NAME pnpm build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './dist'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
