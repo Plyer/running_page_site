@@ -52,6 +52,7 @@ jobs:
               --exclude '.git/' --exclude '.github/' --exclude 'run_page/' \
               --exclude 'hae_exports/' --exclude 'node_modules/' \
               --exclude 'PNG_OUT/share_image_*.png' \
+              --exclude 'private-src/' \
               private-src/ ./
           }
           sync_private || { sleep 3; sync_private; }
