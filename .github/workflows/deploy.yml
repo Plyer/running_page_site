@@ -12,11 +12,6 @@ on:
   schedule:
     - cron: '17 3 * * *'
 
-permissions:
-  contents: write # snapshot refresh commit
-  pages: write
-  id-token: write
-
 env:
   PRIVATE_PAT: ${{ secrets.PRIVATE_REPO_PAT }}
 
@@ -25,11 +20,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  # Build and deploy run as separate jobs: right after upload-pages-artifact
+  # finalizes, the artifact can briefly be missing from the listing that
+  # deploy-pages queries (actions/deploy-pages#451). The job boundary avoids
+  # that race. (Same reason upstream splits its gh-pages workflow.)
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: write # snapshot refresh commit
     steps:
       - name: Checkout snapshot
         uses: actions/checkout@v4
@@ -83,15 +81,24 @@ jobs:
 
       - name: Build
         env:
-          REPO_NAME: running_page_site
           VITE_MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
-        run: PATH_PREFIX=/$REPO_NAME pnpm build
+        run: PATH_PREFIX=/running_page_site pnpm build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: './dist'
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
