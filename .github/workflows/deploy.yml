@@ -45,11 +45,16 @@ jobs:
       - name: Refresh snapshot from private repo
         if: env.PRIVATE_PAT != ''
         run: |
-          rsync -a --delete \
-            --exclude '.git/' --exclude '.github/' --exclude 'run_page/' \
-            --exclude 'hae_exports/' --exclude 'node_modules/' \
-            --exclude 'PNG_OUT/share_image_*.png' \
-            private-src/ ./
+          # Retry once: rsync exit 24 (source files vanished) happens when the
+          # scan races the just-finished checkout's filesystem settling.
+          sync_private() {
+            rsync -a --delete \
+              --exclude '.git/' --exclude '.github/' --exclude 'run_page/' \
+              --exclude 'hae_exports/' --exclude 'node_modules/' \
+              --exclude 'PNG_OUT/share_image_*.png' \
+              private-src/ ./
+          }
+          sync_private || { sleep 3; sync_private; }
           rm -rf private-src
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
